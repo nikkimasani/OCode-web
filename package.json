@@ -6,11 +6,13 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "check": "tsc --noEmit"
+    "check": "tsc --noEmit",
+    "test": "node --experimental-strip-types --test tests/*.test.mjs"
   },
   "dependencies": {
     "@ai-sdk/openai": "^4.0.42",
     "@ai-sdk/react": "^4.0.69",
+    "@supabase/supabase-js": "^2.121.0",
     "ai": "^7.0.66",
     "next": "^16.3.1",
     "react": "^19.2.8",
