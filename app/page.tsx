@@ -2,8 +2,9 @@
 
 import { useChat } from '@ai-sdk/react';
 import { createClient, type Session } from '@supabase/supabase-js';
-import { DefaultChatTransport } from 'ai';
+import { DefaultChatTransport, type UIMessage } from 'ai';
 import { useEffect, useState, type FormEvent } from 'react';
+import { Answer, Example, PastChats, readChats, removeChat, writeChat, type SavedChat } from './chat-bits';
 import { SUPABASE_ANON_KEY, SUPABASE_URL } from '../lib/supabase-config';
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { storageKey: 'ocode-auth' } });
@@ -53,8 +54,23 @@ export default function Home() {
 
 function Workspace({ session }: { session: Session | null | undefined }) {
   const [input, setInput] = useState('');
-  const { messages, sendMessage, status, error } = useChat({ transport });
+  const [chatId, setChatId] = useState(() => crypto.randomUUID());
+  const [chats, setChats] = useState<SavedChat<UIMessage>[]>([]);
+  const [showPast, setShowPast] = useState(false);
+  const CHATS = `ocode-chats:${session?.user.id ?? 'none'}`;
+  const { messages, sendMessage, setMessages, stop, status, error } = useChat({ transport });
   const busy = status === 'submitted' || status === 'streaming';
+  useEffect(() => { setChats(readChats<UIMessage>(CHATS)); }, [CHATS]);
+  // Saved once an answer has finished, so a half-written one is never kept.
+  useEffect(() => {
+    if (busy || messages.length < 2) return;
+    const first = messages[0].parts.find(part => part.type === 'text');
+    writeChat(CHATS, { id: chatId, title: (first?.type === 'text' ? first.text : 'Chat').slice(0, 80), at: Date.now(), messages });
+    setChats(readChats<UIMessage>(CHATS));
+  }, [busy, messages, chatId, CHATS]);
+  const fresh = () => { stop(); setMessages([]); setChatId(crypto.randomUUID()); setShowPast(false); };
+  const openChat = (chat: SavedChat<UIMessage>) => { stop(); setChatId(chat.id); setMessages(chat.messages); setShowPast(false); };
+  const forget = (id: string) => { removeChat(CHATS, id); setChats(readChats<UIMessage>(CHATS)); };
   const signOut = async () => {
     localStorage.removeItem('ocode-messages');
     await supabase.auth.signOut({ scope: 'local' });
@@ -63,24 +79,23 @@ function Workspace({ session }: { session: Session | null | undefined }) {
   return <main>
     <aside>
       <div className="brand"><span>⌘</span><strong>OCode</strong></div>
-      <p className="eyebrow">YOUR CODING WORKSPACE</p>
-      <button className="new" onClick={() => window.location.reload()}>+ New conversation</button>
+      <button className="new" onClick={fresh}>New conversation</button>
       <section><b>Connected workspace</b><p>GitHub connection is coming next.</p></section>
       <section><b>How it works</b><p>Chat from any device. OCode never accesses a project or runs a command without a future, explicit connection and approval.</p></section>
-      <footer>OCode Web · v0.1 · Created by Nikki</footer>
+      <footer>OCode, created by Nikki</footer>
     </aside>
     <section className="chat">
-      <header><div><p className="eyebrow">OCode Web</p><h1>Build from anywhere.</h1></div>{session && <span className="account"><span>{session.user.email}</span><button type="button" onClick={signOut}>Sign out</button></span>}</header>
+      <header><div><h1>OCode</h1></div>{session && <span className="account"><span>{session.user.email}</span><button type="button" onClick={signOut}>Sign out</button></span>}</header>
       {session === undefined && <p className="messages">Loading…</p>}
-      {session === null && <SignIn />}
-      {session && <><div className="messages">
+      {session === null && <><SignIn /><Example /></>}
+      {session && <><div className="bar"><button type="button" onClick={fresh}>New</button><button type="button" aria-expanded={showPast} onClick={() => setShowPast(!showPast)}>Past chats</button></div>{showPast && <PastChats chats={chats} current={chatId} onOpen={openChat} onRemove={forget} onClose={() => setShowPast(false)} />}<div className="messages">
         {error && <div className="error" role="alert">{error.message || 'Something went wrong. Try again.'}</div>}
-        {!messages.length && <div className="empty"><span>⌘</span><h2>What are we making?</h2><p>Start with an idea, a bug, or a repository task. GitHub projects and safe code execution are the next milestones.</p><button onClick={() => sendMessage({ text: starter })}>{starter}</button></div>}
-        {messages.map(message => <article className={message.role} key={message.id}><label>{message.role === 'user' ? 'You' : 'OCode'}</label>{message.parts.map((part, index) => part.type === 'text' ? <p key={index}>{part.text}</p> : null)}</article>)}
+        {!messages.length && <div className="empty"><h2>What are we making?</h2><p>Describe an idea or paste a bug. OCode can’t open your files or run code yet.</p><button onClick={() => sendMessage({ text: starter })}>{starter}</button></div>}
+        {messages.map(message => <article className={message.role} key={message.id}><label>{message.role === 'user' ? 'You' : 'OCode'}</label>{message.parts.map((part, index) => part.type !== 'text' ? null : message.role === 'user' ? <p key={index}>{part.text}</p> : <Answer key={index} text={part.text} copyable={!busy || message !== messages.at(-1)} />)}</article>)}
       </div>
       <form onSubmit={event => { event.preventDefault(); if (input.trim() && !busy) { sendMessage({ text: input }); setInput(''); } }}>
         <textarea value={input} onChange={event => setInput(event.target.value)} placeholder="Ask OCode anything about your project…" rows={3} />
-        <div><small>AI responses may be imperfect. Review every change before using it.</small><button disabled={busy} type="submit">{busy ? 'Thinking…' : 'Send ↗'}</button></div>
+        <div><small>AI responses may be imperfect. Review every change before using it.</small><button disabled={busy} type="submit">{busy ? 'Thinking…' : 'Send'}</button></div>
       </form></>}
     </section>
   </main>;
